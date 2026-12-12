@@ -632,6 +632,19 @@
   .pqc-cols h4{margin:0 0 8px;font-size:15px;letter-spacing:-.01em}
   .pqc-cols p{margin:0;color:var(--muted);font-size:14.5px;line-height:1.66;font-weight:500}
   .pqc-cols p strong{color:var(--ink)}
+  /* Exact parameter sheet (Privacy tab) — rows inside the glass panel,
+     no nested card. Long values wrap; rows stack on narrow screens. */
+  .params{margin:4px 0 0}
+  .params .spec-row{align-items:flex-start}
+  .params .spec-row dt{flex:0 0 auto;padding-top:1px}
+  .params .spec-row dd{max-width:34em;overflow-wrap:anywhere;line-height:1.55}
+  .params .spec-row dd .mono{overflow-wrap:anywhere}
+  .params ul{list-style:none;margin:0;padding:0;display:grid;gap:5px;text-align:right}
+  @media (max-width:640px){
+    .params .spec-row{flex-direction:column;gap:6px}
+    .params .spec-row dd{text-align:left;max-width:none}
+    .params ul{text-align:left}
+  }
   .safety-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
   @media (max-width:860px){ .safety-grid{grid-template-columns:1fr;gap:14px} }
   .safety-item{
@@ -887,7 +900,8 @@
                   <input class="text-input" id="joinPassword" type="password" autocomplete="off" placeholder="Enter the room password" maxlength="64">
                   <button class="show-btn" type="button" data-toggle="joinPassword">Show</button>
                 </div>
-                <p class="error" id="joinError">Enter the room code and password to join.</p>
+                <p class="hint">The same password set when the room was created — at least 8 characters.</p>
+                <p class="error" id="joinError">Enter the 8-character room code and a password of at least 8 characters.</p>
               </div>
               <button class="primary-btn" id="joinBtn" type="button">
                 Join room
@@ -980,6 +994,31 @@
             <p>Metadata (IP addresses, timing, that a room existed) is still visible to the networks carrying the traffic, and encryption can&rsquo;t protect a compromised device or someone reading over a shoulder. Still <strong>compare the safety code</strong> shown on both screens — that is what confirms nobody tampered with the connection itself. This layer uses a pinned, open-source ML-KEM implementation bundled into the page; it has not had an independent security audit.</p>
           </div>
         </div>
+      </div>
+
+      <div class="pqc-panel">
+        <h3>Exact parameters, as implemented</h3>
+        <p>The values below are the ones this page actually uses to derive the room, encrypt the handshake, find a network path, retry the connection, and build the safety code.</p>
+        <dl class="params">
+          <div class="spec-row"><dt>Room derivation</dt><dd>PBKDF2 &middot; 310,000 iterations &middot; SHA-256 &middot; 512-bit output</dd></div>
+          <div class="spec-row"><dt>Salt</dt><dd><span class="mono">anonymous-chat-v1|</span> + the hyphenated room code</dd></div>
+          <div class="spec-row"><dt>Derived split</dt><dd>First 32 bytes: AES-256-GCM signalling key. Next 16 bytes: the channel name below</dd></div>
+          <div class="spec-row"><dt>Signalling channel</dt><dd><span class="mono">anon-room-</span> + 32 hex characters</dd></div>
+          <div class="spec-row"><dt>AES-GCM IV</dt><dd>Fresh random 12-byte IV for every signalling and message encryption</dd></div>
+          <div class="spec-row"><dt>ICE &mdash; STUN</dt><dd><ul>
+            <li><span class="mono">stun:stun.l.google.com:19302</span></li>
+            <li><span class="mono">stun:stun1.l.google.com:19302</span></li>
+            <li><span class="mono">stun:stun.cloudflare.com:3478</span></li>
+          </ul></dd></div>
+          <div class="spec-row"><dt>ICE &mdash; TURN relay (fallback only)</dt><dd><ul>
+            <li><span class="mono">turn:openrelay.metered.ca:80</span></li>
+            <li><span class="mono">turn:openrelay.metered.ca:443</span></li>
+            <li><span class="mono">turn:openrelay.metered.ca:443?transport=tcp</span></li>
+            <li><span class="mono">turns:openrelay.metered.ca:443?transport=tcp</span></li>
+          </ul></dd></div>
+          <div class="spec-row"><dt>Handshake watchdog</dt><dd>Every 2,500 ms &middot; joiner 14 attempts &middot; creator 10 attempts, then &ldquo;Try connecting again&rdquo;</dd></div>
+          <div class="spec-row"><dt>Safety code</dt><dd>SHA-256 of <span class="mono">anonymous-chat-safety|</span> + the two DTLS fingerprints, uppercased, sorted, and joined with <span class="mono">|</span>; first 8 hash bytes shown as 16 hex characters in groups of four</dd></div>
+        </dl>
       </div>
     </section>
 
@@ -2232,7 +2271,7 @@ window.MLKEM768=Ke;
   $("joinBtn").addEventListener("click", function(){
     var code = joinCode.value.trim();
     var pw = $("joinPassword").value;
-    if (code.replace("-", "").length < 8 || pw.length < 1){
+    if (code.replace("-", "").length < 8 || pw.length < 8){
       $("joinError").classList.add("show");
       (code.replace("-", "").length < 8 ? joinCode : $("joinPassword")).focus();
       return;
