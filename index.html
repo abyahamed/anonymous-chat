@@ -10,7 +10,7 @@
   /* Theme before first paint: explicit Light/Dark wins.
      Otherwise (no saved choice, or saved "auto") use the clock
      as a first guess — dark 18:00–06:00, light 06:00–18:00.
-     The main script refines this with real sunset/sunrise times. */
+     The main script uses the same clock rule. No location is used. */
   (function(){
     try{
       var saved = window.localStorage ? localStorage.getItem("anonymous-chat-theme") : null;
@@ -778,7 +778,7 @@
     </a>
 
     <div class="theme-switch" role="group" aria-label="Colour mode">
-      <button class="theme-btn" id="themeAuto" type="button" aria-pressed="true" title="Follow sunset and sunrise">
+      <button class="theme-btn" id="themeAuto" type="button" aria-pressed="true" title="Follow the time of day (dark 6pm to 6am)">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="M2 12h2"/><path d="M20 12h2"/></svg>
         Auto
       </button>
@@ -1164,18 +1164,12 @@ window.MLKEM768=Ke;
   }
 
   /* ---------- light / dark mode selector (Auto / Light / Dark) ----------
-     Auto is the default: dark from sunset to sunrise, light during the
-     day. Sunset/sunrise come from the free sunrise-sunset.org API
-     (no key) for the user's location, asked for once via geolocation.
-     If location is denied/unavailable or the API fails, Auto falls back
-     to local clock time: dark 18:00–06:00, light 06:00–18:00.
-     An explicit Light/Dark choice always wins and is remembered;
-     tapping Auto returns to automatic mode. */
+     Auto is the default: dark 18:00–06:00, light 06:00–18:00, based
+     only on the device's local clock. No location is collected, no
+     coordinates are sent anywhere, and no network request is made
+     for the theme. An explicit Light/Dark choice always wins and is
+     remembered; tapping Auto returns to automatic mode. */
   var THEME_KEY = "anonymous-chat-theme";       /* "auto" | "light" | "dark" */
-  var GEO_KEY = "anonymous-chat-geo";           /* cached {lat, lon} */
-  var GEO_DENIED_KEY = "anonymous-chat-geo-denied"; /* "1" once denied */
-  var SUN_KEY = "anonymous-chat-suntimes";      /* cached {date, lat, lon, sunrise, sunset} */
-  var sunTimes = null;                          /* {sunrise: Date, sunset: Date} for today */
 
   function getSavedTheme(){
     try{
@@ -1200,11 +1194,7 @@ window.MLKEM768=Ke;
     return h < 6 || h >= 18;
   }
   function isNight(now){
-    if (sunTimes && sunTimes.sunrise && sunTimes.sunset){
-      /* Dark from sunset until the next sunrise. */
-      return now >= sunTimes.sunset || now < sunTimes.sunrise;
-    }
-    return isNightByClock(now);
+    return isNightByClock(now); /* clock only: dark 18:00-06:00 local time */
   }
   function autoTheme(now){
     return isNight(now || new Date()) ? "dark" : "light";
@@ -1213,91 +1203,26 @@ window.MLKEM768=Ke;
     if (getSavedTheme() !== "auto") return; /* manual choice wins */
     applyTheme(autoTheme(new Date()));
   }
-  function todayKey(now){
-    return now.getFullYear() + "-" + (now.getMonth() + 1) + "-" + now.getDate();
-  }
-  function loadCachedSunTimes(now, lat, lon){
-    try{
-      var raw = window.localStorage ? localStorage.getItem(SUN_KEY) : null;
-      if (!raw) return null;
-      var c = JSON.parse(raw);
-      if (c && c.date === todayKey(now) && Math.abs(c.lat - lat) < 0.5 && Math.abs(c.lon - lon) < 0.5){
-        return { sunrise: new Date(c.sunrise), sunset: new Date(c.sunset) };
-      }
-    }catch(e){}
-    return null;
-  }
-  function fetchSunTimes(lat, lon){
-    var now = new Date();
-    var cached = loadCachedSunTimes(now, lat, lon);
-    if (cached){ sunTimes = cached; refreshAutoTheme(); return Promise.resolve(cached); }
-    return fetch("https://api.sunrise-sunset.org/json?lat=" + encodeURIComponent(lat) +
-                 "&lng=" + encodeURIComponent(lon) + "&formatted=0")
-      .then(function(res){ return res.json(); })
-      .then(function(data){
-        if (!data || data.status !== "OK" || !data.results) throw new Error("bad sun data");
-        var st = { sunrise: new Date(data.results.sunrise), sunset: new Date(data.results.sunset) };
-        if (isNaN(st.sunrise.getTime()) || isNaN(st.sunset.getTime())) throw new Error("bad sun times");
-        sunTimes = st;
-        try{
-          if (window.localStorage) localStorage.setItem(SUN_KEY, JSON.stringify({
-            date: todayKey(now), lat: lat, lon: lon,
-            sunrise: st.sunrise.toISOString(), sunset: st.sunset.toISOString()
-          }));
-        }catch(e){}
-        refreshAutoTheme();
-        return st;
-      })
-      .catch(function(){ sunTimes = null; refreshAutoTheme(); return null; });
-  }
-  function requestLocationOnce(){
-    if (!navigator.geolocation) return;
-    try{
-      if (window.localStorage && localStorage.getItem(GEO_DENIED_KEY) === "1") return;
-      var savedGeo = null;
-      try{
-        var raw = window.localStorage ? localStorage.getItem(GEO_KEY) : null;
-        if (raw) savedGeo = JSON.parse(raw);
-      }catch(e){}
-      if (savedGeo && typeof savedGeo.lat === "number" && typeof savedGeo.lon === "number"){
-        fetchSunTimes(savedGeo.lat, savedGeo.lon);
-        return;
-      }
-      navigator.geolocation.getCurrentPosition(function(pos){
-        var lat = pos.coords.latitude, lon = pos.coords.longitude;
-        try{
-          if (window.localStorage) localStorage.setItem(GEO_KEY, JSON.stringify({ lat: lat, lon: lon }));
-        }catch(e){}
-        fetchSunTimes(lat, lon);
-      }, function(){
-        /* Denied or unavailable: remember, so we only ask once. Clock fallback applies. */
-        try{ if (window.localStorage) localStorage.setItem(GEO_DENIED_KEY, "1"); }catch(e){}
-        refreshAutoTheme();
-      }, { timeout: 8000, maximumAge: 3600000 });
-    }catch(e){}
-  }
   function setThemePreference(pref){
     saveTheme(pref);
     if (pref === "auto"){
-      if (!sunTimes) requestLocationOnce();
       refreshAutoTheme();
-      toast("Auto theme — dark from sunset to sunrise");
+      toast("Auto theme — dark 6pm to 6am");
     } else {
       applyTheme(pref);
     }
   }
-  /* Initialise: apply the saved preference (Auto by default), then refine
-     Auto with real sunset/sunrise times when location is available. */
+  /* Initialise: apply the saved preference (Auto by default).
+     Auto uses only the local clock — no location is collected. */
   if (getSavedTheme() === "auto"){
     applyTheme(autoTheme(new Date()));
-    requestLocationOnce();
   } else {
     applyTheme(getSavedTheme());
   }
   $("themeAuto").addEventListener("click", function(){ setThemePreference("auto"); });
   $("themeLight").addEventListener("click", function(){ setThemePreference("light"); });
   $("themeDark").addEventListener("click", function(){ setThemePreference("dark"); });
-  /* Re-check so the theme flips at sunset/sunrise without a reload. */
+  /* Re-check so the theme flips at 6am / 6pm without a reload. */
   setInterval(refreshAutoTheme, 10 * 60 * 1000);
   document.addEventListener("visibilitychange", function(){
     if (!document.hidden) refreshAutoTheme();
